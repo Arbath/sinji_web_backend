@@ -1,0 +1,6 @@
+/target
+.env
+*.jpg
+onnxruntime-linux-x64-1.24.2
+*.tgz
+*.zip

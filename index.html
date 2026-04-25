@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Deteksi Depresi - Web Client</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1e1e2f;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        h1 { margin-bottom: 10px; text-align: center; }
+        
+        .status-panel {
+            margin-bottom: 20px;
+            padding: 10px 20px;
+            border-radius: 8px;
+            background-color: #2a2a40;
+            font-weight: bold;
+        }
+        .status-offline { color: #ff4757; }
+        .status-online { color: #2ed573; }
+        
+        /* Layout untuk 2 Kotak (Dikirim & Diterima) */
+        .stream-container {
+            display: flex;
+            flex-direction: row;
+            gap: 20px;
+            justify-content: center;
+            flex-wrap: wrap; /* Agar responsif jika layar kecil */
+            margin-bottom: 20px;
+        }
+
+        .video-box {
+            background-color: #2a2a40;
+            padding: 15px;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        .video-box h3 {
+            margin-top: 0;
+            margin-bottom: 15px;
+            font-size: 1.2rem;
+            color: #dfe4ea;
+        }
+
+        /* Ukuran seragam untuk Video dan Gambar Hasil */
+        #videoElement, #resultImage {
+            width: 480px;
+            height: 480px;
+            object-fit: cover; /* Agar terpotong kotak (square) dengan rapi */
+            border-radius: 8px;
+            background-color: #161622;
+        }
+
+        .controls { margin-top: 10px; }
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: bold;
+            color: white;
+            background-color: #3742fa;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+        button:hover { background-color: #5352ed; }
+        button:disabled { background-color: #747d8c; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <h1>Klinik AI - Deteksi Ekspresi</h1>
+    
+    <div class="status-panel">
+        Status WebSocket: <span id="wsStatus" class="status-offline">Terputus</span>
+    </div>
+
+    <div class="stream-container">
+        <div class="video-box">
+            <h3>Kamera Lokal (Dikirim)</h3>
+            <video id="videoElement" autoplay playsinline muted></video>
+        </div>
+
+        <div class="video-box">
+            <h3>Hasil AI (Diterima)</h3>
+            <img id="resultImage" alt="Menunggu koneksi dari server..." />
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="startBtn">Mulai Kamera & Hubungkan AI</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('videoElement');
+        const resultImage = document.getElementById('resultImage');
+        const startBtn = document.getElementById('startBtn');
+        const wsStatus = document.getElementById('wsStatus');
+
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        let ws = null;
+        let isStreaming = false;
+        let lastObjectURL = null; 
+
+        // Resolusi pengiriman ke backend (640x640)
+        canvas.width = 640;
+        canvas.height = 640; 
+
+        startBtn.addEventListener('click', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: 640, height: 480 } 
+                });
+                video.srcObject = stream;
+                
+                connectWebSocket();
+                
+                startBtn.disabled = true;
+                startBtn.innerText = "Kamera Aktif & Menghubungkan...";
+            } catch (err) {
+                alert("Gagal mengakses kamera: " + err.message);
+            }
+        });
+
+        function connectWebSocket() {
+            ws = new WebSocket('ws://localhost:8400/ws'); 
+            ws.binaryType = 'blob'; 
+
+            ws.onopen = () => {
+                wsStatus.innerText = "Terhubung";
+                wsStatus.className = "status-online";
+                startBtn.innerText = "Kamera Aktif & Terhubung";
+                isStreaming = true;
+
+                if (video.readyState >= 2) { 
+                    sendFrame();
+                } else {
+                    video.addEventListener('canplay', () => sendFrame(), { once: true });
+                }
+            };
+
+            // MENERIMA HASIL DARI SERVER
+            ws.onmessage = (event) => {
+                if (event.data instanceof Blob) {
+                    if (lastObjectURL) {
+                        URL.revokeObjectURL(lastObjectURL);
+                    }
+                    
+                    lastObjectURL = URL.createObjectURL(event.data);
+                    resultImage.src = lastObjectURL;
+                }
+            };
+
+            ws.onclose = () => {
+                wsStatus.innerText = "Terputus";
+                wsStatus.className = "status-offline";
+                isStreaming = false;
+                startBtn.disabled = false;
+                startBtn.innerText = "Coba Hubungkan Kembali";
+            };
+
+            ws.onerror = (err) => {
+                console.error("WebSocket error:", err);
+            };
+        }
+
+        function sendFrame() {
+            if (!isStreaming || ws.readyState !== WebSocket.OPEN) return;
+
+            if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth === 0) {
+                setTimeout(sendFrame, 200);
+                return;
+            }
+
+            // Hitung crop ke tengah (Square)
+            const size = Math.min(video.videoWidth, video.videoHeight);
+            const startX = (video.videoWidth - size) / 2;
+            const startY = (video.videoHeight - size) / 2;
+
+            ctx.drawImage(video, startX, startY, size, size, 0, 0, canvas.width, canvas.height);
+
+            canvas.toBlob((blob) => {
+                if (blob && blob.size > 10000) {
+                    ws.send(blob);
+                } else {
+                    console.warn(`Skip frame kecil: ${blob?.size} bytes`);
+                }
+                setTimeout(sendFrame, 66); // Mengirim sekitar ~15 FPS
+            }, 'image/jpeg', 0.8);
+        }
+    </script>
+</body>
+</html>
