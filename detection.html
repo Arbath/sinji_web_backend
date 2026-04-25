@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deteksi Depresi — AI Vision</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Outfit:wght@300;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg:        #080c10;
+            --surface:   #0d1117;
+            --border:    #1c2733;
+            --text:      #cdd5e0;
+            --muted:     #4a5568;
+            --accent:    #00e5ff;
+
+            --c0: #00e676;   /* tidak depresi */
+            --c1: #ffea00;   /* rendah        */
+            --c2: #ff6d00;   /* sedang        */
+            --c3: #f50057;   /* tinggi        */
+        }
+
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Outfit', sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 28px 16px 40px;
+            /* subtle scanline texture */
+            background-image: repeating-linear-gradient(
+                0deg,
+                transparent,
+                transparent 3px,
+                rgba(0,229,255,0.018) 3px,
+                rgba(0,229,255,0.018) 4px
+            );
+        }
+
+        /* ── Header ─────────────────────────────────────── */
+        header {
+            width: 100%;
+            max-width: 660px;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+            margin-bottom: 24px;
+        }
+
+        .brand {
+            font-size: 11px;
+            font-family: 'Share Tech Mono', monospace;
+            letter-spacing: 0.2em;
+            color: var(--accent);
+            text-transform: uppercase;
+            opacity: 0.8;
+        }
+
+        h1 {
+            font-size: 28px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            color: #fff;
+            line-height: 1.1;
+        }
+
+        h1 span { color: var(--accent); }
+
+        /* ── Status bar ──────────────────────────────────── */
+        .status-bar {
+            width: 100%;
+            max-width: 660px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 16px;
+            padding: 10px 16px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+
+        .dot-wrap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            font-family: 'Share Tech Mono', monospace;
+        }
+
+        .dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: var(--muted);
+            transition: background 0.3s, box-shadow 0.3s;
+        }
+
+        .dot.online {
+            background: var(--c0);
+            box-shadow: 0 0 6px var(--c0);
+            animation: pulse 2s infinite;
+        }
+
+        .dot.error { background: var(--c3); box-shadow: 0 0 6px var(--c3); }
+
+        @keyframes pulse {
+            0%,100% { opacity:1; } 50% { opacity:0.4; }
+        }
+
+        .fps-counter {
+            font-family: 'Share Tech Mono', monospace;
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .fps-counter b { color: var(--accent); font-weight: 400; }
+
+        /* ── Video wrapper (video + canvas overlay) ──────── */
+        .viewport {
+            position: relative;
+            width: 100%;
+            max-width: 660px;
+            aspect-ratio: 1 / 1;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            background: #000;
+            box-shadow:
+                0 0 0 1px rgba(0,229,255,0.08),
+                0 24px 60px rgba(0,0,0,0.6);
+        }
+
+        /* Corner decorations */
+        .viewport::before,
+        .viewport::after {
+            content: '';
+            position: absolute;
+            width: 28px; height: 28px;
+            border-color: var(--accent);
+            border-style: solid;
+            opacity: 0.5;
+            z-index: 10;
+            pointer-events: none;
+        }
+        .viewport::before { top: 12px; left: 12px; border-width: 2px 0 0 2px; border-radius: 3px 0 0 0; }
+        .viewport::after  { bottom: 12px; right: 12px; border-width: 0 2px 2px 0; border-radius: 0 0 3px 0; }
+
+        video, canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+        }
+
+        canvas { pointer-events: none; z-index: 5; }
+
+        /* Idle overlay */
+        .idle-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            z-index: 6;
+            background: rgba(8,12,16,0.88);
+            transition: opacity 0.5s;
+        }
+
+        .idle-overlay.hidden { opacity: 0; pointer-events: none; }
+
+        .idle-icon {
+            width: 56px; height: 56px;
+            border-radius: 50%;
+            border: 2px solid var(--accent);
+            display: flex; align-items: center; justify-content: center;
+            opacity: 0.6;
+        }
+
+        .idle-icon svg { width: 26px; height: 26px; fill: var(--accent); }
+
+        .idle-text {
+            font-size: 14px;
+            color: var(--muted);
+            font-family: 'Share Tech Mono', monospace;
+            letter-spacing: 0.05em;
+        }
+
+        /* ── Legend + controls row ───────────────────────── */
+        .bottom-row {
+            width: 100%;
+            max-width: 660px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-top: 16px;
+        }
+
+        .legend {
+            display: flex;
+            gap: 14px;
+            flex-wrap: wrap;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: var(--muted);
+            font-family: 'Share Tech Mono', monospace;
+        }
+
+        .swatch {
+            width: 10px; height: 10px;
+            border-radius: 2px;
+            flex-shrink: 0;
+        }
+
+        /* ── Button ──────────────────────────────────────── */
+        button {
+            padding: 11px 26px;
+            font-size: 14px;
+            font-weight: 500;
+            font-family: 'Outfit', sans-serif;
+            color: var(--bg);
+            background: var(--accent);
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s, box-shadow 0.2s;
+            box-shadow: 0 0 20px rgba(0,229,255,0.25);
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+        }
+
+        button:hover  { background: #33ecff; box-shadow: 0 0 30px rgba(0,229,255,0.45); }
+        button:active { transform: scale(0.97); }
+        button:disabled {
+            background: var(--border);
+            color: var(--muted);
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        /* ── Face info cards ─────────────────────────────── */
+        #face-cards {
+            width: 100%;
+            max-width: 660px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 16px;
+            min-height: 0;
+        }
+
+        .face-card {
+            flex: 1 1 140px;
+            padding: 10px 14px;
+            background: var(--surface);
+            border-radius: 8px;
+            border-left: 3px solid var(--c0);
+            font-size: 13px;
+            animation: cardIn 0.2s ease;
+        }
+
+        @keyframes cardIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+
+        .face-card .fc-label {
+            font-family: 'Share Tech Mono', monospace;
+            font-size: 11px;
+            letter-spacing: 0.08em;
+            margin-bottom: 3px;
+        }
+
+        .face-card .fc-conf {
+            font-size: 20px;
+            font-weight: 700;
+            color: #fff;
+            line-height: 1;
+        }
+
+        .face-card .fc-sub {
+            font-size: 11px;
+            color: var(--muted);
+            margin-top: 2px;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <span class="brand">AI Vision System · v2.0</span>
+    <h1>Deteksi <span>Ekspresi</span> Wajah</h1>
+</header>
+
+<div class="status-bar">
+    <div class="dot-wrap">
+        <div class="dot" id="dot"></div>
+        <span id="ws-label" style="font-family:'Share Tech Mono',monospace;font-size:13px;color:var(--muted)">Terputus</span>
+    </div>
+    <div class="fps-counter">FPS: <b id="fps-val">—</b> &nbsp;|&nbsp; Wajah: <b id="face-count">0</b></div>
+</div>
+
+<!-- Satu viewport: video + canvas overlay -->
+<div class="viewport">
+    <video id="vid" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+
+    <div class="idle-overlay" id="idle">
+        <div class="idle-icon">
+            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z"/></svg>
+        </div>
+        <span class="idle-text">tekan tombol untuk mulai</span>
+    </div>
+</div>
+
+<div class="bottom-row">
+    <div class="legend">
+        <div class="legend-item"><div class="swatch" style="background:var(--c0)"></div>tidak depresi</div>
+        <div class="legend-item"><div class="swatch" style="background:var(--c1)"></div>rendah</div>
+        <div class="legend-item"><div class="swatch" style="background:var(--c2)"></div>sedang</div>
+        <div class="legend-item"><div class="swatch" style="background:var(--c3)"></div>tinggi</div>
+    </div>
+    <button id="startBtn">Mulai Kamera</button>
+</div>
+
+<div id="face-cards"></div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────
+const WS_URL      = 'ws://localhost:8400/detection';
+const SEND_W      = 640;
+const SEND_H      = 640;
+const SEND_FPS    = 15;           // frame yang dikirim ke backend
+const JPEG_Q      = 0.80;
+
+// Warna per label (sesuai class_names backend)
+const LABEL_COLOR = {
+    '0_tidak_depresi': '#00e676',
+    '1_rendah':        '#ffea00',
+    '2_sedang':        '#ff6d00',
+    '3_tinggi':        '#f50057',
+};
+
+const LABEL_NAME = {
+    '0_tidak_depresi': 'Tidak Depresi',
+    '1_rendah':        'Rendah',
+    '2_sedang':        'Sedang',
+    '3_tinggi':        'Tinggi',
+};
+
+// ── DOM refs ─────────────────────────────────────────────────
+const vid       = document.getElementById('vid');
+const overlay   = document.getElementById('overlay');
+const ctx       = overlay.getContext('2d');
+const startBtn  = document.getElementById('startBtn');
+const idleEl    = document.getElementById('idle');
+const dot       = document.getElementById('dot');
+const wsLabel   = document.getElementById('ws-label');
+const fpsVal    = document.getElementById('fps-val');
+const faceCount = document.getElementById('face-count');
+const faceCards = document.getElementById('face-cards');
+
+// Canvas tersembunyi untuk encode frame sebelum dikirim
+const sendCanvas = document.createElement('canvas');
+sendCanvas.width  = SEND_W;
+sendCanvas.height = SEND_H;
+const sendCtx = sendCanvas.getContext('2d');
+
+// ── State ─────────────────────────────────────────────────────
+let ws          = null;
+let streaming   = false;
+let lastFaces   = [];       // hasil terakhir dari backend
+let frameTimer  = null;
+
+// FPS counter
+let fpsFrames = 0;
+let fpsLast   = performance.now();
+setInterval(() => {
+    const now  = performance.now();
+    const diff = (now - fpsLast) / 1000;
+    fpsVal.textContent = (fpsFrames / diff).toFixed(1);
+    fpsFrames = 0;
+    fpsLast   = now;
+}, 1000);
+
+// ── Start ─────────────────────────────────────────────────────
+startBtn.addEventListener('click', async () => {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }
+        });
+        vid.srcObject = stream;
+        await vid.play();
+
+        idleEl.classList.add('hidden');
+        startBtn.disabled = true;
+        startBtn.textContent = 'Menghubungkan…';
+
+        connectWS();
+    } catch (err) {
+        alert('Gagal akses kamera: ' + err.message);
+    }
+});
+
+// ── WebSocket ─────────────────────────────────────────────────
+function connectWS() {
+    ws = new WebSocket(WS_URL);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+        setStatus('online', 'Terhubung');
+        startBtn.textContent = 'Aktif';
+        streaming = true;
+        scheduleFrame();
+    };
+
+    ws.onmessage = (e) => {
+        try {
+            const result = JSON.parse(e.data);
+            if (result.error) { console.warn('Server error:', result.error); return; }
+            lastFaces = result.faces || [];
+            faceCount.textContent = lastFaces.length;
+            updateCards(lastFaces);
+        } catch { /* abaikan parse error */ }
+    };
+
+    ws.onclose = () => {
+        setStatus('offline', 'Terputus');
+        streaming = false;
+        startBtn.disabled = false;
+        startBtn.textContent = 'Hubungkan Kembali';
+        clearTimeout(frameTimer);
+    };
+
+    ws.onerror = () => setStatus('error', 'Error');
+}
+
+function setStatus(state, text) {
+    dot.className   = 'dot ' + (state === 'online' ? 'online' : state === 'error' ? 'error' : '');
+    wsLabel.textContent = text;
+    wsLabel.style.color = state === 'online' ? 'var(--c0)' : state === 'error' ? 'var(--c3)' : 'var(--muted)';
+}
+
+// ── Kirim frame ke backend ────────────────────────────────────
+function scheduleFrame() {
+    if (!streaming) return;
+    frameTimer = setTimeout(captureAndSend, 1000 / SEND_FPS);
+}
+
+function captureAndSend() {
+    if (!streaming || ws?.readyState !== WebSocket.OPEN) return;
+    if (vid.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || vid.videoWidth === 0) {
+        scheduleFrame(); return;
+    }
+
+    // Square crop dari tengah video
+    const vw   = vid.videoWidth;
+    const vh   = vid.videoHeight;
+    const size = Math.min(vw, vh);
+    const sx   = (vw - size) / 2;
+    const sy   = (vh - size) / 2;
+
+    sendCtx.drawImage(vid, sx, sy, size, size, 0, 0, SEND_W, SEND_H);
+
+    sendCanvas.toBlob((blob) => {
+        if (blob && blob.size > 5000 && ws?.readyState === WebSocket.OPEN) {
+            ws.send(blob);
+        }
+        scheduleFrame();
+    }, 'image/jpeg', JPEG_Q);
+}
+
+// ── Render loop: gambar video + bbox di canvas overlay ────────
+function renderLoop() {
+    requestAnimationFrame(renderLoop);
+
+    // Sesuaikan ukuran canvas dengan elemen yang ditampilkan
+    if (overlay.width !== overlay.clientWidth || overlay.height !== overlay.clientHeight) {
+        overlay.width  = overlay.clientWidth;
+        overlay.height = overlay.clientHeight;
+    }
+
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+    if (!lastFaces.length) return;
+
+    // Backend mengirim koordinat dalam ruang gambar asli (org_w × org_h).
+    // Kita perlu map ke ruang tampilan canvas.
+    // Karena kita crop square dari tengah sebelum kirim,
+    // dan backend mengembalikan koordinat dalam gambar 640×640 itu,
+    // kita perlu scale dari 640→canvas.width (dan 640→canvas.height).
+    const scaleX = overlay.width  / SEND_W;
+    const scaleY = overlay.height / SEND_H;
+
+    for (const face of lastFaces) {
+        const color = LABEL_COLOR[face.label] ?? '#ffffff';
+
+        const x = face.x * scaleX;
+        const y = face.y * scaleY;
+        const w = face.w * scaleX;
+        const h = face.h * scaleY;
+
+        // ── Bounding box ──────────────────────────────────
+        ctx.strokeStyle = color;
+        ctx.lineWidth   = 2;
+        ctx.strokeRect(x, y, w, h);
+
+        // Corner decorations (sudut kecil)
+        const cs = Math.min(w, h) * 0.18; // panjang sudut
+        ctx.strokeStyle = color;
+        ctx.lineWidth   = 3;
+        [
+            [x,     y,     cs,  0,  0,  cs ],   // top-left
+            [x+w,   y,    -cs,  0,  0,  cs ],   // top-right
+            [x,     y+h,   cs,  0,  0, -cs ],   // bottom-left
+            [x+w,   y+h,  -cs,  0,  0, -cs ],   // bottom-right
+        ].forEach(([ox, oy, dx1, dy1, dx2, dy2]) => {
+            ctx.beginPath();
+            ctx.moveTo(ox + dx1, oy + dy1);
+            ctx.lineTo(ox, oy);
+            ctx.lineTo(ox + dx2, oy + dy2);
+            ctx.stroke();
+        });
+
+        // ── Label pill ────────────────────────────────────
+        const conf   = face.confidence.toFixed(0);
+        const name   = LABEL_NAME[face.label] ?? face.label;
+        const text   = `${name}  ${conf}%`;
+        const fSize  = Math.max(11, Math.min(15, w * 0.065));
+
+        ctx.font = `500 ${fSize}px 'Outfit', sans-serif`;
+        const tw   = ctx.measureText(text).width;
+        const ph   = fSize + 8;   // pill height
+        const pw   = tw + 16;     // pill width
+        const py   = y > ph + 4 ? y - ph - 4 : y + h + 4;
+        const px   = Math.max(0, Math.min(overlay.width - pw, x));
+
+        // Pill background
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.88;
+        roundRect(ctx, px, py, pw, ph, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Pill text
+        ctx.fillStyle = '#000';
+        ctx.fillText(text, px + 8, py + ph / 2 + fSize * 0.35);
+    }
+
+    fpsFrames++;
+}
+
+function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+}
+
+// ── Update info cards di bawah viewport ──────────────────────
+function updateCards(faces) {
+    faceCards.innerHTML = '';
+    faces.forEach((face, i) => {
+        const color = LABEL_COLOR[face.label] ?? '#fff';
+        const name  = LABEL_NAME[face.label] ?? face.label;
+        const card  = document.createElement('div');
+        card.className = 'face-card';
+        card.style.borderLeftColor = color;
+        card.innerHTML = `
+            <div class="fc-label" style="color:${color}">WAJAH ${i + 1}</div>
+            <div class="fc-conf" style="color:${color}">${face.confidence.toFixed(1)}%</div>
+            <div class="fc-sub">${name}</div>
+        `;
+        faceCards.appendChild(card);
+    });
+}
+
+// Mulai render loop
+renderLoop();
+</script>
+</body>
+</html>

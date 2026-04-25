@@ -11,7 +11,7 @@ Backend proyek ini dibangun menggunakan **Rust** dan membutuhkan **ONNX Runtime*
 
 ## Persyaratan Sistem
 
-Sebelum memulai, pastikan Anda telah menginstal **Rust dan Cargo**. Jika belum, silakan instal dari situs resminya:
+Sebelum memulai, pastikan Anda telah menginstal **Rust v1.92.0 dan Cargo**. Jika belum, silakan instal dari situs resminya:
 [Install Rust (rustup)](https://rustup.rs/)
 
 Anda juga harus memastikan bahwa file model YOLO Anda (`.onnx`) sudah diletakkan di direktori yang tepat sesuai dengan konfigurasi kode Anda.
@@ -94,7 +94,8 @@ cargo run --release
 
 ---
 ## Frontend
-Jalankan [index.html](index.html) di browser
+* Jalankan [index.html](index.html) di browser untuk **BackEnd** rendering
+* Jalankan [detection.html](detection.html) di browser untuk **FrontEnd** rendering
 
 ## Troubleshooting
 
